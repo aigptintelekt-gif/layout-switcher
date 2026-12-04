@@ -1,6 +1,6 @@
 -- autofix.lua
 -- Автоперепечатывание раскладки "на лету".
--- Копит набранное слово; при разделителе (пробел, пунктуация, Enter)
+-- Копит набранное слово; при разделителе (пробел, Enter, пунктуация)
 -- проверяет: если слово бессмысленно в текущей раскладке, но осмысленно
 -- в перевёрнутой — заменяет его.
 
@@ -11,7 +11,7 @@ local RU, EN = {}, {}
 for w in dict.ru:gmatch("%S+") do RU[w] = true end
 for w in dict.en:gmatch("%S+") do EN[w] = true end
 
--- карты раскладки
+-- карты раскладки (macOS Russian + US QWERTY)
 local en_lower = "qwertyuiop[]asdfghjkl;'zxcvbnm,./`"
 local ru_lower = "йцукенгшщзхъфывапролджэячсмитьбю.ё"
 local en_upper = "QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?~"
@@ -51,9 +51,30 @@ local function is_cyr(w)
   return false
 end
 
+local function is_letter_char(ch)
+  local cp = utf8.codepoint(ch)
+  return (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122)
+      or (cp >= 0x0410 and cp <= 0x044F) or cp == 0x0401 or cp == 0x0451
+end
+
+-- Знак в текущей раскладке может быть буквой в другой:
+-- ; -> ж, ' -> э, , -> б, . -> ю, [ -> х, ] -> ъ, ` -> ё, : -> Ж, " -> Э и т.п.
+local function other_letter(ch)
+  local a = EN2RU[ch]
+  if a and is_letter_char(a) then return true end
+  local b = RU2EN[ch]
+  if b and is_letter_char(b) then return true end
+  return false
+end
+
+-- символ является частью слова, если это буква в любой из двух раскладок
+local function is_word_char(ch)
+  return is_letter_char(ch) or other_letter(ch)
+end
+
 -- вернуть исправленное слово или nil
 local function decide(word)
-  if #word < 2 then return nil end
+  if (utf8.len(word) or #word) < 2 then return nil end
   local lw = word:lower()
   if is_cyr(lw) then
     local cand = translit(lw, RU2EN)
@@ -76,26 +97,31 @@ local tap
 
 local function reset() buffer = "" end
 
--- заменить набранное слово на fixed и вставить разделитель delim
+-- заменить набранное слово (вместе с его видимым текстом) на fixed и вставить delim
 local function do_replace(word, fixed, delim)
   busy = true
   local n = utf8.len(word) or #word
   for _ = 1, n do
     hs.eventtap.keyStroke({}, "delete", 0)
   end
-  hs.eventtap.keyStrokes(fixed .. delim)
+  if fixed ~= "" or delim ~= "" then
+    hs.eventtap.keyStrokes(fixed .. delim)
+  end
   busy = false
 end
 
-local LETTER = {}
-local function is_letter(ch)
-  if LETTER[ch] == nil then
-    local cp = utf8.codepoint(ch)
-    local ok = (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122)
-             or (cp >= 0x0410 and cp <= 0x044F) or cp == 0x0401 or cp == 0x0451
-    LETTER[ch] = ok
+-- Вызывается, когда пришёл разделитель delim.
+-- Возвращает true, если событие разделителя было перехвачено.
+local function flush(delim)
+  if buffer == "" then return false end
+  local word = buffer
+  reset()
+  local fixed = decide(word)
+  if fixed then
+    hs.timer.doAfter(0.01, function() do_replace(word, fixed, delim) end)
+    return true
   end
-  return LETTER[ch]
+  return false
 end
 
 local function handler(ev)
@@ -109,7 +135,6 @@ local function handler(ev)
   end
 
   local kc = ev:getKeyCode()
-  -- ignore auto-repeat of modifiers handled already
   local cs = ev:getCharacters() or ""
 
   -- Backspace
@@ -123,40 +148,40 @@ local function handler(ev)
     return false
   end
 
-  -- Enter / Tab / Esc: только сброс без замены
-  if kc == 36 or kc == 48 or kc == 53 then
+  -- Esc: только сброс
+  if kc == 53 then
     reset()
     return false
   end
 
-  -- Разделители (пробел, пунктуация)
-  local is_delim = (kc == 49)
-  if is_delim or (#cs == 1 and not is_letter(cs)) then
-    if buffer ~= "" then
-      local fixed = decide(buffer)
-      if fixed then
-        local word, delim = buffer, cs
-        reset()
-        -- поглощаем разделитель, замену делаем асинхронно
-        hs.timer.doAfter(0.01, function() do_replace(word, fixed, delim) end)
-        return true
-      end
-    end
+  -- Enter / Tab: сброс без замены (как раньше)
+  if kc == 36 or kc == 48 then
     reset()
     return false
   end
 
-  -- одиночный символ-буква
-  if #cs == 1 then
+  -- Разделители: пробел или символ, не являющийся буквой ни в одной раскладке
+  local is_delim = (kc == 49) or ((utf8.len(cs) or #cs) == 1 and not is_word_char(cs))
+  if is_delim then
+    return flush(cs)
+  end
+
+  -- символ-буква (в любой раскладке) — копим в буфер
+  if (utf8.len(cs) or #cs) == 1 then
     buffer = buffer .. cs
     -- ограничим буфер
-    if utf8.len(buffer) > 40 then
+    local n = utf8.len(buffer) or #buffer
+    if n > 40 then
       local t = chars(buffer)
-      buffer = table.concat(t, "", #t - 39)
+      buffer = table.concat(t, "", #t - 40 + 1)
     end
   end
   return false
 end
+
+-- API для офлайн-тестов (не используется в рантайме)
+M._decide = decide
+M._is_word_char = is_word_char
 
 function M.start()
   if tap then return end
