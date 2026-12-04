@@ -1,23 +1,30 @@
 -- Hammerspoon: init.lua
--- Переключение неправильной раскладки. Выделить текст, нажать Ctrl+Alt+R.
+-- 1) Ручной режим: выделить текст → Ctrl+Alt+R
+-- 2) Авто-режим "на лету": Ctrl+Alt+A (вкл/выкл)
 
 local ls = require("layout_switcher")
+local af = require("autofix")
 
--- Основной хоткей
+-- Ручной конвертер выделенного
 hs.hotkey.bind({ "ctrl", "alt" }, "R", function()
   ls.convert()
 end)
 
--- Пункт в меню (иконка в трее)
+-- Авто-перепечатывание на лету
+af.start()
+hs.hotkey.bind({ "ctrl", "alt" }, "A", function()
+  af.toggle()
+end)
+
+-- Меню в трее
 hs.menubar.new():setTitle("⌨")
   :setMenu(function()
     return {
       { title = "Перепечатать выделенное (Ctrl+Alt+R)", fn = function() ls.convert() end },
       { title = "-" },
+      { title = "Авто-раскладка: " .. (af.isEnabled() and "ВКЛ ✓" or "ВЫКЛ"),
+        fn = function() af.toggle(); hs.reload() end },
+      { title = "-" },
       { title = "Перезагрузить конфиг", fn = function() hs.reload() end },
     }
   end)
-
-hs.alert.show("Layout switcher готов. Выдели текст, нажми Ctrl+Alt+R")
-
-
