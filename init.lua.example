@@ -1,0 +1,23 @@
+-- Hammerspoon: init.lua
+-- Переключение неправильной раскладки. Выделить текст, нажать Ctrl+Alt+R.
+
+local ls = require("layout_switcher")
+
+-- Основной хоткей
+hs.hotkey.bind({ "ctrl", "alt" }, "R", function()
+  ls.convert()
+end)
+
+-- Пункт в меню (иконка в трее)
+hs.menubar.new():setTitle("⌨")
+  :setMenu(function()
+    return {
+      { title = "Перепечатать выделенное (Ctrl+Alt+R)", fn = function() ls.convert() end },
+      { title = "-" },
+      { title = "Перезагрузить конфиг", fn = function() hs.reload() end },
+    }
+  end)
+
+hs.alert.show("Layout switcher готов. Выдели текст, нажми Ctrl+Alt+R")
+
+
